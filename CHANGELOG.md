@@ -3,6 +3,8 @@
 All notable changes to this project will be documented in this file.
 
 # Unreleased
+- add `DuckDB::TableFunction#local_init` to set a callback that runs once for each local state of a scan (e.g. each thread when `InitInfo#max_threads=` is greater than 1). `InitInfo#init_data=` called in it stores the data of that local state (issue #1556).
+- add `DuckDB::TableFunction::FunctionInfo#local_init_data` to retrieve, during execution, the object stored in the local init callback (issue #1556).
 
 # 2.0.1.0 - 2026-11-27
 - bump up DuckDB 2.0.1 on CI.

@@ -159,19 +159,27 @@ static VALUE table_function_init_info_bind_data(VALUE self) {
  * call-seq:
  *   init_info.init_data = data
  *
- * Stores an arbitrary Ruby object as the table function's global init data.
- * The same object can be retrieved during execution with
- * DuckDB::TableFunction::FunctionInfo#init_data, and is kept alive until
- * DuckDB frees the init data at the end of the scan. Useful for keeping scan
- * state (e.g. a cursor or remaining rows) across execute calls.
+ * Stores an arbitrary Ruby object as init data. Where it is stored depends on
+ * the callback that received this InitInfo:
  *
- * The init data is shared by every thread that executes the table function.
- * When DuckDB::TableFunction::InitInfo#max_threads= is greater than 1, the
- * execute callback may run on several threads at once, so guard any mutation
- * of the shared object (e.g. with a Mutex).
+ * - In the init callback (DuckDB::TableFunction#init), it is the global init
+ *   data, retrieved during execution with
+ *   DuckDB::TableFunction::FunctionInfo#init_data.
+ * - In the local init callback (DuckDB::TableFunction#local_init), it is the
+ *   init data of that local state, retrieved with
+ *   DuckDB::TableFunction::FunctionInfo#local_init_data.
  *
- * Must be called inside the init callback; using the InitInfo object after
- * the callback has returned raises DuckDB::Error.
+ * The object is kept alive until DuckDB frees the init data at the end of the
+ * scan. Useful for keeping scan state (e.g. a cursor or remaining rows) across
+ * execute calls.
+ *
+ * The global init data is shared by every thread that executes the table
+ * function. When DuckDB::TableFunction::InitInfo#max_threads= is greater than
+ * 1, the execute callback may run on several threads at once, so guard any
+ * mutation of the shared object (e.g. with a Mutex).
+ *
+ * Must be called inside the callback; using the InitInfo object after the
+ * callback has returned raises DuckDB::Error.
  *
  *   init_info.init_data = { offset: 0, lock: Mutex.new }
  */
@@ -180,6 +188,14 @@ static VALUE table_function_init_info_set_init_data(VALUE self, VALUE data) {
     void *handle;
 
     ctx = get_valid_init_info(self);
+
+    if (ctx->local_state != NULL) {
+        if (ctx->local_state->init_data_handle != NULL) {
+            rbduckdb_function_data_release(ctx->local_state->init_data_handle);
+        }
+        ctx->local_state->init_data_handle = rbduckdb_function_data_register(data);
+        return self;
+    }
 
     if (ctx->init_data_handle != NULL) {
         rbduckdb_function_data_release(ctx->init_data_handle);
