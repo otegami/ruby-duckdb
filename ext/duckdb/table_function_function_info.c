@@ -7,6 +7,7 @@ static VALUE allocate(VALUE klass);
 static size_t memsize(const void *p);
 static VALUE table_function_function_info_bind_data(VALUE self);
 static VALUE table_function_function_info_init_data(VALUE self);
+static VALUE table_function_function_info_local_init_data(VALUE self);
 static VALUE table_function_function_info_set_error(VALUE self, VALUE error);
 
 static const rb_data_type_t function_info_data_type = {
@@ -74,8 +75,9 @@ static VALUE table_function_function_info_bind_data(VALUE self) {
  * call-seq:
  *   function_info.init_data -> object or nil
  *
- * Returns the object stored during the init phase with
- * DuckDB::TableFunction::InitInfo#init_data=, or nil if none was set.
+ * Returns the global init data, i.e. the object stored with
+ * DuckDB::TableFunction::InitInfo#init_data= in the init callback, or nil if
+ * none was set.
  *
  *   state = function_info.init_data
  */
@@ -85,6 +87,30 @@ static VALUE table_function_function_info_init_data(VALUE self) {
     ctx = get_valid_function_info(self);
 
     return rbduckdb_function_data_lookup(duckdb_function_get_init_data(ctx->info));
+}
+
+/*
+ * call-seq:
+ *   function_info.local_init_data -> object or nil
+ *
+ * Returns the init data of the local state running this execute callback,
+ * i.e. the object stored with DuckDB::TableFunction::InitInfo#init_data= in the
+ * local init callback (DuckDB::TableFunction#local_init), or nil if none was
+ * set.
+ *
+ *   local = function_info.local_init_data
+ */
+static VALUE table_function_function_info_local_init_data(VALUE self) {
+    rubyDuckDBFunctionInfo *ctx;
+    struct table_function_local_state *local_state;
+
+    ctx = get_valid_function_info(self);
+
+    local_state = (struct table_function_local_state *)duckdb_function_get_local_init_data(ctx->info);
+    if (local_state == NULL) {
+        return Qnil;
+    }
+    return rbduckdb_function_data_lookup(local_state->init_data_handle);
 }
 
 /*
@@ -117,5 +143,6 @@ void rbduckdb_init_table_function_function_info(void) {
 
     rb_define_method(cDuckDBTableFunctionFunctionInfo, "bind_data", table_function_function_info_bind_data, 0);
     rb_define_method(cDuckDBTableFunctionFunctionInfo, "init_data", table_function_function_info_init_data, 0);
+    rb_define_method(cDuckDBTableFunctionFunctionInfo, "local_init_data", table_function_function_info_local_init_data, 0);
     rb_define_method(cDuckDBTableFunctionFunctionInfo, "set_error", table_function_function_info_set_error, 1);
 }

@@ -20,11 +20,10 @@ static VALUE table_function_bind(VALUE self);
 static void table_function_bind_callback(duckdb_bind_info info);
 static VALUE table_function_init(VALUE self);
 static void table_function_init_callback(duckdb_init_info info);
+static VALUE table_function_local_init(VALUE self);
+static void table_function_local_init_callback(duckdb_init_info info);
 static VALUE table_function_execute(VALUE self);
 static void table_function_execute_callback(duckdb_function_info info, duckdb_data_chunk output);
-#ifdef HAVE_DUCKDB_H_GE_V1_5_0
-static void table_function_local_init_callback(duckdb_init_info info);
-#endif
 
 static const rb_data_type_t table_function_data_type = {
     "DuckDB/TableFunction",
@@ -36,6 +35,7 @@ static void mark(void *ctx) {
     rubyDuckDBTableFunction *p = (rubyDuckDBTableFunction *)ctx;
     rb_gc_mark_movable(p->bind_proc);
     rb_gc_mark_movable(p->init_proc);
+    rb_gc_mark_movable(p->local_init_proc);
     rb_gc_mark_movable(p->execute_proc);
 }
 
@@ -52,7 +52,7 @@ static void deallocate(void *ctx) {
 /*
  * GC compaction callback - updates VALUE references that may have moved during compaction.
  * This is critical for Ruby 2.7+ where GC can move objects in memory.
- * TableFunction has three callback procs (bind, init, execute) that all need updating.
+ * TableFunction has four callback procs (bind, init, local_init, execute) that all need updating.
  * Without this, these VALUE pointers could become stale after compaction,
  * leading to crashes when DuckDB invokes the callbacks.
  */
@@ -63,6 +63,9 @@ static void compact(void *ctx) {
     }
     if (p->init_proc != Qnil) {
         p->init_proc = rb_gc_location(p->init_proc);
+    }
+    if (p->local_init_proc != Qnil) {
+        p->local_init_proc = rb_gc_location(p->local_init_proc);
     }
     if (p->execute_proc != Qnil) {
         p->execute_proc = rb_gc_location(p->execute_proc);
@@ -100,6 +103,7 @@ static VALUE table_function_initialize(VALUE self) {
 
     ctx->bind_proc = Qnil;
     ctx->init_proc = Qnil;
+    ctx->local_init_proc = Qnil;
     ctx->execute_proc = Qnil;
 
     // Set extra_info to the C struct pointer (safe with GC compaction)
@@ -432,6 +436,7 @@ static void execute_execute_callback_protected(void *user_data) {
 static void table_function_execute_callback(duckdb_function_info info, duckdb_data_chunk output) {
     rubyDuckDBTableFunction *ctx;
     struct execute_dispatch_arg darg;
+    struct table_function_local_state *local_state;
     struct worker_proxy *proxy = NULL;
 
     ctx = (rubyDuckDBTableFunction *)duckdb_function_get_extra_info(info);
@@ -441,30 +446,121 @@ static void table_function_execute_callback(duckdb_function_info info, duckdb_da
     darg.info = info;
     darg.output = output;
 
-#ifdef HAVE_DUCKDB_H_GE_V1_5_0
-    /* On DuckDB >= 1.5.0 each worker thread carries its own proxy (see local_init). */
-    proxy = (struct worker_proxy *)duckdb_function_get_local_init_data(info);
-#endif
+    local_state = (struct table_function_local_state *)duckdb_function_get_local_init_data(info);
+    if (local_state != NULL) {
+        proxy = local_state->proxy;
+    }
     rbduckdb_function_executor_dispatch_via_proxy(execute_execute_callback_protected, &darg, proxy);
 }
 
-#ifdef HAVE_DUCKDB_H_GE_V1_5_0
 /*
- * Per-worker init for the execute path (DuckDB >= 1.5.0).
+ * call-seq:
+ *   table_function.local_init { |init_info| ... } -> table_function
  *
- * Runs once on each worker thread that will execute the callback. Creates the
- * worker's proxy and stores it as thread-local init data, so the execute callback
- * dispatches through it rather than the shared global executor. DuckDB calls
- * rbduckdb_worker_proxy_destroy when the local state is freed.
+ * Sets the local init callback for the table function.
+ * The callback is invoked once for each local state of a scan. When
+ * DuckDB::TableFunction::InitInfo#max_threads= allows more than one thread,
+ * each thread that runs the scan gets its own local state.
+ *
+ * Objects stored with DuckDB::TableFunction::InitInfo#init_data= inside this
+ * callback belong to that local state, and the execute callback retrieves them
+ * with DuckDB::TableFunction::FunctionInfo#local_init_data. Which Ruby thread
+ * runs the callbacks is not specified, so keep per-state data there rather
+ * than in Thread.current.
+ *
+ *   table_function.local_init do |init_info|
+ *     init_info.init_data = { io: nil }
+ *   end
  */
-static void table_function_local_init_callback(duckdb_init_info info) {
-    struct worker_proxy *proxy = rbduckdb_worker_proxy_create_for_current_thread();
+static VALUE table_function_local_init(VALUE self) {
+    rubyDuckDBTableFunction *ctx = table_function_get_settable_ctx(self, "block is required for local_init");
 
-    if (proxy != NULL) {
-        duckdb_init_set_init_data(info, proxy, rbduckdb_worker_proxy_destroy);
-    }
+    RB_OBJ_WRITE(self, &ctx->local_init_proc, rb_block_proc());
+    duckdb_table_function_set_local_init(ctx->table_function, table_function_local_init_callback);
+
+    rbduckdb_function_executor_ensure_started();
+
+    return self;
 }
+
+struct local_init_dispatch_arg {
+    rubyDuckDBTableFunction *ctx;
+    duckdb_init_info info;
+    struct table_function_local_state *state;
+    VALUE init_info_obj;
+};
+
+static VALUE call_local_init_proc(VALUE varg) {
+    struct local_init_dispatch_arg *arg = (struct local_init_dispatch_arg *)varg;
+    rubyDuckDBInitInfo *init_info_ctx;
+
+    arg->init_info_obj = rb_class_new_instance(0, NULL, cDuckDBTableFunctionInitInfo);
+    init_info_ctx = rbduckdb_get_struct_init_info(arg->init_info_obj);
+    init_info_ctx->info = arg->info;
+    init_info_ctx->local_state = arg->state;
+
+    return rb_funcall(arg->ctx->local_init_proc, rb_intern("call"), 1, arg->init_info_obj);
+}
+
+static void execute_local_init_callback_protected(void *user_data) {
+    struct local_init_dispatch_arg arg = *(struct local_init_dispatch_arg *)user_data;
+    int state = 0;
+
+    arg.init_info_obj = Qnil;
+    rb_protect(call_local_init_proc, (VALUE)&arg, &state);
+
+    if (arg.init_info_obj != Qnil) {
+        rubyDuckDBInitInfo *init_info_ctx = rbduckdb_get_struct_init_info(arg.init_info_obj);
+        init_info_ctx->info = NULL;
+        init_info_ctx->local_state = NULL;
+    }
+
+    if (state) {
+        VALUE msg = rbduckdb_pending_error_message();
+        duckdb_init_set_error(arg.info, StringValueCStr(msg));
+        RB_GC_GUARD(msg);
+    }
+    RB_GC_GUARD(arg.init_info_obj);
+}
+
+static void table_function_local_state_destroy(void *data) {
+    struct table_function_local_state *state = (struct table_function_local_state *)data;
+
+    rbduckdb_function_data_destroy(state->init_data_handle);
+    rbduckdb_worker_proxy_destroy(state->proxy);
+    free(state);
+}
+
+static void table_function_local_init_callback(duckdb_init_info info) {
+    rubyDuckDBTableFunction *ctx;
+    struct table_function_local_state *state;
+    struct local_init_dispatch_arg darg;
+
+    ctx = (rubyDuckDBTableFunction *)duckdb_init_get_extra_info(info);
+    if (!ctx) return;
+
+    state = calloc(1, sizeof(*state));
+    if (state == NULL) {
+        if (ctx->local_init_proc != Qnil) {
+            duckdb_init_set_error(info, "failed to allocate the table function local state");
+        }
+        return;
+    }
+    duckdb_init_set_init_data(info, state, table_function_local_state_destroy);
+
+#ifdef HAVE_DUCKDB_H_GE_V1_5_0
+    state->proxy = rbduckdb_worker_proxy_create_for_current_thread();
 #endif
+
+    if (ctx->local_init_proc == Qnil) return;
+
+    darg.ctx = ctx;
+    darg.info = info;
+    darg.state = state;
+    darg.init_info_obj = Qnil;
+
+    rbduckdb_function_executor_dispatch_via_proxy(execute_local_init_callback_protected, &darg, state->proxy);
+}
 
 rubyDuckDBTableFunction *rbduckdb_get_struct_table_function(VALUE self) {
     rubyDuckDBTableFunction *ctx;
@@ -487,5 +583,6 @@ void rbduckdb_init_table_function(void) {
     rb_define_method(cDuckDBTableFunction, "supports_projection_pushdown=", table_function_set_supports_projection_pushdown, 1);
     rb_define_method(cDuckDBTableFunction, "bind", table_function_bind, 0);
     rb_define_method(cDuckDBTableFunction, "init", table_function_init, 0);
+    rb_define_method(cDuckDBTableFunction, "local_init", table_function_local_init, 0);
     rb_define_method(cDuckDBTableFunction, "execute", table_function_execute, 0);
 }
