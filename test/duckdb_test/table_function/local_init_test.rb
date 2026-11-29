@@ -228,7 +228,95 @@ module DuckDBTest
       assert_equal({ token: 'local-compact', n: 7 }, observed)
     end
 
+    def test_parallel_scan_keeps_local_init_data_per_state
+      run = run_parallel_scan
+
+      assert_equal [PARALLEL_ROWS, PARALLEL_ROWS], run[:result]
+      assert_operator run[:created].size, :>=, 2
+      assert(run[:seen].keys.all? { |state| run[:created].any? { |created| created.equal?(state) } })
+    end
+
+    def test_parallel_scan_never_runs_one_local_state_concurrently
+      assert_equal 0, run_parallel_scan[:collisions]
+    end
+
+    def test_parallel_scan_with_local_init_still_uses_per_worker_proxies
+      if ::DuckDBTest.duckdb_library_version < Gem::Version.new('1.5.0')
+        skip 'per-worker proxy requires DuckDB >= 1.5.0'
+      end
+
+      threads = run_parallel_scan(min_threads: 3)[:threads]
+
+      assert_operator threads.size, :>, 2, 'expected execute on per-worker proxy threads'
+    end
+
+    PARALLEL_CHUNKS = 64
+    PARALLEL_ROWS_PER_CHUNK = 100
+    PARALLEL_ROWS = PARALLEL_CHUNKS * PARALLEL_ROWS_PER_CHUNK
+
     private
+
+    def run_parallel_scan(min_threads: 1)
+      database = DuckDB::Database.open
+      connection = database.connect
+      connection.execute('SET threads=4')
+      run = { created: [], seen: {}.compare_by_identity, threads: {}, collisions: 0,
+              remaining: PARALLEL_CHUNKS, lock: Mutex.new,
+              min_threads: min_threads, deadline: monotonic_now + 5 }
+      connection.register_table_function(parallel_table_function(run))
+      run[:result] = connection.query('SELECT COUNT(*), SUM(value) FROM local_parallel()').each.to_a.first
+      run
+    ensure
+      connection&.disconnect
+      database&.close
+    end
+
+    def parallel_table_function(run)
+      table_function = DuckDB::TableFunction.new
+      table_function.name = 'local_parallel'
+      table_function.bind do |bind_info|
+        bind_info.add_result_column('value', DuckDB::LogicalType::BIGINT)
+        bind_info.set_cardinality(PARALLEL_ROWS, false)
+      end
+      table_function.init { |init_info| init_info.max_threads = 4 }
+      table_function.local_init do |init_info|
+        state = { busy: false }
+        run[:lock].synchronize { run[:created] << state }
+        init_info.init_data = state
+      end
+      table_function.execute { |func_info, output| emit_parallel_chunk(run, func_info.local_init_data, output) }
+      table_function
+    end
+
+    def emit_parallel_chunk(run, local, output)
+      run[:threads][Thread.current] = true
+      wait_for_parallel_threads(run)
+      if run[:lock].synchronize { claim_parallel_chunk(run, local) }
+        PARALLEL_ROWS_PER_CHUNK.times { |i| output.set_value(0, i, 1) }
+        output.size = PARALLEL_ROWS_PER_CHUNK
+        sleep 0.001
+      else
+        output.size = 0
+      end
+      run[:lock].synchronize { local[:busy] = false }
+    end
+
+    def claim_parallel_chunk(run, local)
+      run[:seen][local] = true
+      run[:collisions] += 1 if local[:busy]
+      local[:busy] = true
+      return if run[:remaining].zero?
+
+      run[:remaining] -= 1
+    end
+
+    def wait_for_parallel_threads(run)
+      sleep 0.01 while run[:threads].size < run[:min_threads] && monotonic_now < run[:deadline]
+    end
+
+    def monotonic_now
+      Process.clock_gettime(Process::CLOCK_MONOTONIC)
+    end
 
     def build_table_function(name)
       table_function = DuckDB::TableFunction.new
