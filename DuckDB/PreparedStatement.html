@@ -818,7 +818,7 @@
             </details>
           </div>
           <div class="method-source-code" id="bind-source">
-            <pre class="ruby" data-language="ruby"><span class="ruby-comment"># File lib/duckdb/prepared_statement.rb, line 367</span>
+            <pre class="ruby" data-language="ruby"><span class="ruby-comment"># File lib/duckdb/prepared_statement.rb, line 372</span>
 <span class="ruby-keyword">def</span> <span class="ruby-identifier ruby-title">bind</span>(<span class="ruby-identifier">index</span>, <span class="ruby-identifier">value</span>)
   <span class="ruby-keyword">case</span> <span class="ruby-identifier">index</span>
   <span class="ruby-keyword">when</span> <span class="ruby-constant">Integer</span>
@@ -937,14 +937,9 @@
           </div>
           <div class="method-source-code" id="bind_blob-source">
             <pre class="c" data-language="c">static VALUE prepared_statement_bind_blob(VALUE self, VALUE vidx, VALUE blob) {
-    rubyDuckDBPreparedStatement *ctx;
     idx_t idx = check_index(vidx);
 
-    TypedData_Get_Struct(self, rubyDuckDBPreparedStatement, &amp;prepared_statement_data_type, ctx);
-
-    if (duckdb_bind_blob(ctx-&gt;prepared_statement, idx, (const void *)StringValuePtr(blob), (idx_t)RSTRING_LEN(blob)) == DuckDBError) {
-        rb_raise(eDuckDBError, &quot;fail to bind %llu parameter&quot;, (unsigned long long)idx);
-    }
+    raise_if_bind_failed(duckdb_bind_blob(prepared_statement_of(self), idx, (const void *)StringValuePtr(blob), (idx_t)RSTRING_LEN(blob)), idx);
     return self;
 }</pre>
           </div>
@@ -986,17 +981,13 @@
           </div>
           <div class="method-source-code" id="bind_bool-source">
             <pre class="c" data-language="c">static VALUE prepared_statement_bind_bool(VALUE self, VALUE vidx, VALUE val) {
-    rubyDuckDBPreparedStatement *ctx;
     idx_t idx = check_index(vidx);
 
-    TypedData_Get_Struct(self, rubyDuckDBPreparedStatement, &amp;prepared_statement_data_type, ctx);
     if (val != Qtrue &amp;&amp; val != Qfalse) {
         rb_raise(rb_eArgError, &quot;binding value must be boolean&quot;);
     }
 
-    if (duckdb_bind_boolean(ctx-&gt;prepared_statement, idx, (val == Qtrue)) == DuckDBError) {
-        rb_raise(eDuckDBError, &quot;fail to bind %llu parameter&quot;, (unsigned long long)idx);
-    }
+    raise_if_bind_failed(duckdb_bind_boolean(prepared_statement_of(self), idx, (val == Qtrue)), idx);
     return self;
 }</pre>
           </div>
@@ -1096,6 +1087,11 @@
   <span class="ruby-identifier">decimal</span> = <span class="ruby-identifier">_parse_deciaml</span>(<span class="ruby-identifier">value</span>)
   <span class="ruby-identifier">lower</span>, <span class="ruby-identifier">upper</span> = <span class="ruby-identifier">decimal_to_hugeint</span>(<span class="ruby-identifier">decimal</span>)
   <span class="ruby-identifier">width</span> = <span class="ruby-identifier">_decimal_width</span>(<span class="ruby-identifier">decimal</span>)
+  <span class="ruby-comment"># _bind_decimal narrows width to uint8, and DuckDB aborts on a mismatched width.</span>
+  <span class="ruby-keyword">unless</span> <span class="ruby-constant">RANGE_DECIMAL_WIDTH</span>.<span class="ruby-identifier">cover?</span>(<span class="ruby-identifier">width</span>)
+    <span class="ruby-identifier">raise</span> <span class="ruby-constant">ArgumentError</span>, <span class="ruby-node">&quot;value out of range for DECIMAL width (#{RANGE_DECIMAL_WIDTH})&quot;</span>
+  <span class="ruby-keyword">end</span>
+
   <span class="ruby-identifier">_bind_decimal</span>(<span class="ruby-identifier">index</span>, <span class="ruby-identifier">lower</span>, <span class="ruby-identifier">upper</span>, <span class="ruby-identifier">width</span>, <span class="ruby-identifier">decimal</span>.<span class="ruby-identifier">scale</span>)
 <span class="ruby-keyword">end</span></pre>
           </div>
@@ -1145,15 +1141,10 @@
           </div>
           <div class="method-source-code" id="bind_double-source">
             <pre class="c" data-language="c">static VALUE prepared_statement_bind_double(VALUE self, VALUE vidx, VALUE val) {
-    rubyDuckDBPreparedStatement *ctx;
     idx_t idx = check_index(vidx);
     double dbl = NUM2DBL(val);
 
-    TypedData_Get_Struct(self, rubyDuckDBPreparedStatement, &amp;prepared_statement_data_type, ctx);
-
-    if (duckdb_bind_double(ctx-&gt;prepared_statement, idx, dbl) == DuckDBError) {
-        rb_raise(eDuckDBError, &quot;fail to bind %llu parameter&quot;, (unsigned long long)idx);
-    }
+    raise_if_bind_failed(duckdb_bind_double(prepared_statement_of(self), idx, dbl), idx);
     return self;
 }</pre>
           </div>
@@ -1195,15 +1186,10 @@
           </div>
           <div class="method-source-code" id="bind_float-source">
             <pre class="c" data-language="c">static VALUE prepared_statement_bind_float(VALUE self, VALUE vidx, VALUE val) {
-    rubyDuckDBPreparedStatement *ctx;
     idx_t idx = check_index(vidx);
     double dbl = NUM2DBL(val);
 
-    TypedData_Get_Struct(self, rubyDuckDBPreparedStatement, &amp;prepared_statement_data_type, ctx);
-
-    if (duckdb_bind_float(ctx-&gt;prepared_statement, idx, (float)dbl) == DuckDBError) {
-        rb_raise(eDuckDBError, &quot;fail to bind %llu parameter&quot;, (unsigned long long)idx);
-    }
+    raise_if_bind_failed(duckdb_bind_float(prepared_statement_of(self), idx, (float)dbl), idx);
     return self;
 }</pre>
           </div>
@@ -1351,15 +1337,10 @@
           </div>
           <div class="method-source-code" id="bind_int16-source">
             <pre class="c" data-language="c">static VALUE prepared_statement_bind_int16(VALUE self, VALUE vidx, VALUE val) {
-    rubyDuckDBPreparedStatement *ctx;
     idx_t idx = check_index(vidx);
     int16_t i16val = NUM2INT(val);
 
-    TypedData_Get_Struct(self, rubyDuckDBPreparedStatement, &amp;prepared_statement_data_type, ctx);
-
-    if (duckdb_bind_int16(ctx-&gt;prepared_statement, idx, i16val) == DuckDBError) {
-        rb_raise(eDuckDBError, &quot;fail to bind %llu parameter&quot;, (unsigned long long)idx);
-    }
+    raise_if_bind_failed(duckdb_bind_int16(prepared_statement_of(self), idx, i16val), idx);
     return self;
 }</pre>
           </div>
@@ -1401,15 +1382,10 @@
           </div>
           <div class="method-source-code" id="bind_int32-source">
             <pre class="c" data-language="c">static VALUE prepared_statement_bind_int32(VALUE self, VALUE vidx, VALUE val) {
-    rubyDuckDBPreparedStatement *ctx;
     idx_t idx = check_index(vidx);
     int32_t i32val = NUM2INT(val);
 
-    TypedData_Get_Struct(self, rubyDuckDBPreparedStatement, &amp;prepared_statement_data_type, ctx);
-
-    if (duckdb_bind_int32(ctx-&gt;prepared_statement, idx, i32val) == DuckDBError) {
-        rb_raise(eDuckDBError, &quot;fail to bind %llu parameter&quot;, (unsigned long long)idx);
-    }
+    raise_if_bind_failed(duckdb_bind_int32(prepared_statement_of(self), idx, i32val), idx);
     return self;
 }</pre>
           </div>
@@ -1451,15 +1427,10 @@
           </div>
           <div class="method-source-code" id="bind_int64-source">
             <pre class="c" data-language="c">static VALUE prepared_statement_bind_int64(VALUE self, VALUE vidx, VALUE val) {
-    rubyDuckDBPreparedStatement *ctx;
     idx_t idx = check_index(vidx);
     int64_t i64val = NUM2LL(val);
 
-    TypedData_Get_Struct(self, rubyDuckDBPreparedStatement, &amp;prepared_statement_data_type, ctx);
-
-    if (duckdb_bind_int64(ctx-&gt;prepared_statement, idx, i64val) == DuckDBError) {
-        rb_raise(eDuckDBError, &quot;fail to bind %llu parameter&quot;, (unsigned long long)idx);
-    }
+    raise_if_bind_failed(duckdb_bind_int64(prepared_statement_of(self), idx, i64val), idx);
     return self;
 }</pre>
           </div>
@@ -1501,15 +1472,10 @@
           </div>
           <div class="method-source-code" id="bind_int8-source">
             <pre class="c" data-language="c">static VALUE prepared_statement_bind_int8(VALUE self, VALUE vidx, VALUE val) {
-    rubyDuckDBPreparedStatement *ctx;
     idx_t idx = check_index(vidx);
     int8_t i8val = (int8_t)NUM2INT(val);
 
-    TypedData_Get_Struct(self, rubyDuckDBPreparedStatement, &amp;prepared_statement_data_type, ctx);
-
-    if (duckdb_bind_int8(ctx-&gt;prepared_statement, idx, i8val) == DuckDBError) {
-        rb_raise(eDuckDBError, &quot;fail to bind %llu parameter&quot;, (unsigned long long)idx);
-    }
+    raise_if_bind_failed(duckdb_bind_int8(prepared_statement_of(self), idx, i8val), idx);
     return self;
 }</pre>
           </div>
@@ -1602,14 +1568,9 @@
           </div>
           <div class="method-source-code" id="bind_null-source">
             <pre class="c" data-language="c">static VALUE prepared_statement_bind_null(VALUE self, VALUE vidx) {
-    rubyDuckDBPreparedStatement *ctx;
     idx_t idx = check_index(vidx);
 
-    TypedData_Get_Struct(self, rubyDuckDBPreparedStatement, &amp;prepared_statement_data_type, ctx);
-
-    if (duckdb_bind_null(ctx-&gt;prepared_statement, idx) == DuckDBError) {
-        rb_raise(eDuckDBError, &quot;fail to bind %llu parameter&quot;, (unsigned long long)idx);
-    }
+    raise_if_bind_failed(duckdb_bind_null(prepared_statement_of(self), idx), idx);
     return self;
 }</pre>
           </div>
@@ -2139,7 +2100,7 @@
             </details>
           </div>
           <div class="method-source-code" id="bind_value-source">
-            <pre class="ruby" data-language="ruby"><span class="ruby-comment"># File lib/duckdb/prepared_statement.rb, line 349</span>
+            <pre class="ruby" data-language="ruby"><span class="ruby-comment"># File lib/duckdb/prepared_statement.rb, line 354</span>
 <span class="ruby-keyword">def</span> <span class="ruby-identifier ruby-title">bind_value</span>(<span class="ruby-identifier">index</span>, <span class="ruby-identifier">value</span>)
   <span class="ruby-identifier">raise</span> <span class="ruby-constant">ArgumentError</span>, <span class="ruby-string">&#39;2nd argument must be DuckDB::Value&#39;</span> <span class="ruby-keyword">unless</span> <span class="ruby-identifier">value</span>.<span class="ruby-identifier">is_a?</span>(<span class="ruby-constant">DuckDB</span><span class="ruby-operator">::</span><span class="ruby-constant">Value</span>)
 
@@ -2193,14 +2154,16 @@
           </div>
           <div class="method-source-code" id="bind_varchar-source">
             <pre class="c" data-language="c">static VALUE prepared_statement_bind_varchar(VALUE self, VALUE vidx, VALUE str) {
-    rubyDuckDBPreparedStatement *ctx;
     idx_t idx = check_index(vidx);
+    const char *pstr;
+    long len;
 
-    TypedData_Get_Struct(self, rubyDuckDBPreparedStatement, &amp;prepared_statement_data_type, ctx);
+    /* Pass the byte length: duckdb_bind_varchar stops at the first NUL, so an
+     * embedded one stored a prefix of the String the caller had validated. */
+    pstr = StringValuePtr(str);
+    len = RSTRING_LEN(str);
 
-    if (duckdb_bind_varchar(ctx-&gt;prepared_statement, idx, StringValuePtr(str)) == DuckDBError) {
-        rb_raise(eDuckDBError, &quot;fail to bind %llu parameter&quot;, (unsigned long long)idx);
-    }
+    raise_if_bind_failed(duckdb_bind_varchar_length(prepared_statement_of(self), idx, pstr, (idx_t)len), idx);
     return self;
 }</pre>
           </div>

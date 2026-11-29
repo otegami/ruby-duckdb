@@ -528,6 +528,8 @@
 
         <li ><a href="#method-i-set_name">set_name</a></li>
 
+        <li ><a href="#method-i-supports_projection_pushdown-3D">supports_projection_pushdown=</a></li>
+
       </ul>
     </details>
   </div>
@@ -654,7 +656,7 @@
             </details>
           </div>
           <div class="method-source-code" id="add_table_adapter-source">
-            <pre class="ruby" data-language="ruby"><span class="ruby-comment"># File lib/duckdb/table_function.rb, line 173</span>
+            <pre class="ruby" data-language="ruby"><span class="ruby-comment"># File lib/duckdb/table_function.rb, line 172</span>
 <span class="ruby-keyword">def</span> <span class="ruby-identifier ruby-title">add_table_adapter</span>(<span class="ruby-identifier">klass</span>, <span class="ruby-identifier">adapter</span>)
   <span class="ruby-ivar">@table_adapters</span>[<span class="ruby-identifier">klass</span>] = <span class="ruby-identifier">adapter</span>
 <span class="ruby-keyword">end</span></pre>
@@ -822,7 +824,7 @@
 <span class="ruby-keyword">end</span>
 </pre>
 
-<p>rubocop:disable Metrics/AbcSize, Metrics/CyclomaticComplexity, Metrics/MethodLength, Metrics/PerceivedComplexity</p>
+<p>rubocop:disable-next Metrics/AbcSize, Metrics/CyclomaticComplexity, Metrics/MethodLength, Metrics/PerceivedComplexity</p>
 
 
         </div>
@@ -919,7 +921,7 @@
             </details>
           </div>
           <div class="method-source-code" id="table_adapter_for-source">
-            <pre class="ruby" data-language="ruby"><span class="ruby-comment"># File lib/duckdb/table_function.rb, line 185</span>
+            <pre class="ruby" data-language="ruby"><span class="ruby-comment"># File lib/duckdb/table_function.rb, line 184</span>
 <span class="ruby-keyword">def</span> <span class="ruby-identifier ruby-title">table_adapter_for</span>(<span class="ruby-identifier">klass</span>)
   <span class="ruby-ivar">@table_adapters</span>[<span class="ruby-identifier">klass</span>]
 <span class="ruby-keyword">end</span></pre>
@@ -1107,19 +1109,9 @@
           </div>
           <div class="method-source-code" id="bind-source">
             <pre class="c" data-language="c">static VALUE table_function_bind(VALUE self) {
-    rubyDuckDBTableFunction *ctx;
+    rubyDuckDBTableFunction *ctx = table_function_get_settable_ctx(self, &quot;block is required&quot;);
 
-    if (!rb_block_given_p()) {
-        rb_raise(rb_eArgError, &quot;block is required&quot;);
-    }
-
-    TypedData_Get_Struct(self, rubyDuckDBTableFunction, &amp;table_function_data_type, ctx);
-
-    if (!ctx-&gt;table_function) {
-        rb_raise(eDuckDBError, &quot;Table function is destroyed&quot;);
-    }
-
-    ctx-&gt;bind_proc = rb_block_proc();
+    RB_OBJ_WRITE(self, &amp;ctx-&gt;bind_proc, rb_block_proc());
 
     duckdb_table_function_set_bind(ctx-&gt;table_function, table_function_bind_callback);
 
@@ -1175,15 +1167,9 @@
           </div>
           <div class="method-source-code" id="execute-source">
             <pre class="c" data-language="c">static VALUE table_function_execute(VALUE self) {
-    rubyDuckDBTableFunction *ctx;
+    rubyDuckDBTableFunction *ctx = table_function_get_settable_ctx(self, &quot;block is required for execute&quot;);
 
-    if (!rb_block_given_p()) {
-        rb_raise(rb_eArgError, &quot;block is required for execute&quot;);
-    }
-
-    TypedData_Get_Struct(self, rubyDuckDBTableFunction, &amp;table_function_data_type, ctx);
-
-    ctx-&gt;execute_proc = rb_block_proc();
+    RB_OBJ_WRITE(self, &amp;ctx-&gt;execute_proc, rb_block_proc());
     duckdb_table_function_set_function(ctx-&gt;table_function, table_function_execute_callback);
 #ifdef HAVE_DUCKDB_H_GE_V1_5_0
     /* Per-worker proxy threads for the execute path (DuckDB &gt;= 1.5.0). */
@@ -1243,19 +1229,9 @@
           </div>
           <div class="method-source-code" id="init-source">
             <pre class="c" data-language="c">static VALUE table_function_init(VALUE self) {
-    rubyDuckDBTableFunction *ctx;
+    rubyDuckDBTableFunction *ctx = table_function_get_settable_ctx(self, &quot;block is required for init&quot;);
 
-    if (!rb_block_given_p()) {
-        rb_raise(rb_eArgError, &quot;block is required for init&quot;);
-    }
-
-    TypedData_Get_Struct(self, rubyDuckDBTableFunction, &amp;table_function_data_type, ctx);
-
-    if (!ctx-&gt;table_function) {
-        rb_raise(eDuckDBError, &quot;Table function is destroyed&quot;);
-    }
-
-    ctx-&gt;init_proc = rb_block_proc();
+    RB_OBJ_WRITE(self, &amp;ctx-&gt;init_proc, rb_block_proc());
     duckdb_table_function_set_init(ctx-&gt;table_function, table_function_init_callback);
 
     rbduckdb_function_executor_ensure_started();
@@ -1383,6 +1359,65 @@
         <div class="aliases">
           Also aliased as: <a href="TableFunction.html#method-i-name-3D">name=</a>
         </div>
+
+
+
+      </div>
+
+
+      <div id="method-i-supports_projection_pushdown-3D" class="method-detail anchor-link ">
+        <div class="method-header">
+
+
+              <div class="method-heading">
+                <a href="#method-i-supports_projection_pushdown-3D" title="Link to this method">
+                  <span class="method-callseq">
+                    supports_projection_pushdown = bool &rarr; bool
+                  </span>
+                </a>
+              </div>
+
+
+        </div>
+
+
+          <div class="method-controls">
+            <details class="method-source-toggle">
+              <summary>Source</summary>
+            </details>
+          </div>
+          <div class="method-source-code" id="supports_projection_pushdown-3D-source">
+            <pre class="c" data-language="c">static VALUE table_function_set_supports_projection_pushdown(VALUE self, VALUE pushdown) {
+    rubyDuckDBTableFunction *ctx;
+
+    TypedData_Get_Struct(self, rubyDuckDBTableFunction, &amp;table_function_data_type, ctx);
+
+    if (!ctx-&gt;table_function) {
+        rb_raise(eDuckDBError, &quot;Table function is destroyed&quot;);
+    }
+
+    duckdb_table_function_supports_projection_pushdown(ctx-&gt;table_function, RTEST(pushdown));
+
+    return pushdown;
+}</pre>
+          </div>
+
+
+
+        <div class="method-description">
+
+
+          <p>Sets whether the table function supports projection pushdown.</p>
+
+<p>When <code>true</code>, <a href="../DuckDB.html"><code>DuckDB</code></a> passes only the columns referenced by the query to the table function. The output chunk given to the execute callback then holds just those columns, in the order reported by <a href="TableFunction/InitInfo.html#method-i-column_count"><code>DuckDB::TableFunction::InitInfo#column_count</code></a> and <a href="TableFunction/InitInfo.html#method-i-column_index"><code>DuckDB::TableFunction::InitInfo#column_index</code></a>. When <code>false</code> (the default), the output chunk holds every result column.</p>
+
+<pre class="ruby"><span class="ruby-identifier">tf</span>.<span class="ruby-identifier">supports_projection_pushdown</span> = <span class="ruby-keyword">true</span>
+</pre>
+
+
+        </div>
+
+
 
 
 

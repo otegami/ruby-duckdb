@@ -11,7 +11,7 @@
   <meta name="keywords" content="ruby,documentation,CHANGELOG">
   <meta
     name="description"
-    content="CHANGELOG: Changelog All notable changes to this project will be documented in this file. Unreleased # 1."
+    content="CHANGELOG: Changelog All notable changes to this project will be documented in this file. Unreleased # 2."
   >
 
 
@@ -23,7 +23,7 @@
 
 
 
-    <meta property="og:description" content="Changelog All notable changes to this project will be documented in this file. Unreleased # 1.">
+    <meta property="og:description" content="Changelog All notable changes to this project will be documented in this file. Unreleased # 2.">
 
 
 
@@ -35,7 +35,7 @@
 
 
 
-    <meta name="twitter:description" content="Changelog All notable changes to this project will be documented in this file. Unreleased # 1.">
+    <meta name="twitter:description" content="Changelog All notable changes to this project will be documented in this file. Unreleased # 2.">
 
 
 
@@ -472,6 +472,122 @@
 <p>All notable changes to this project will be documented in this file.</p>
 
 <h1 id="label-Unreleased"><a href="#label-Unreleased">Unreleased</a></h1>
+
+<h1 id="label-2.0.1.0+-+2026-11-27"><a href="#label-2.0.1.0+-+2026-11-27">2.0.1.0 - 2026-11-27</a></h1>
+<ul><li>
+<p>bump up <a href="DuckDB.html"><code>DuckDB</code></a> 2.0.1 on CI.</p>
+</li><li>
+<p>bump Ruby to 3.3.14, 3.4.13 and 4.0.10 on CI.</p>
+</li><li>
+<p>drop x64-mingw32 (MSVCRT) Ruby from Windows CI and Gemfile.lock platforms.</p>
+</li><li>
+<p>fix use-after-free when <code>DuckDB::TableFunction::BindInfo</code>, <code>DuckDB::ScalarFunction::BindInfo</code>, or the <a href="DuckDB/DataChunk.html"><code>DuckDB::DataChunk</code></a> (and its <a href="DuckDB/Vector.html"><code>DuckDB::Vector</code></a>s) passed to <code>TableFunction#execute</code> is kept and used after its callback returns. Such use now raises <a href="DuckDB/Error.html"><code>DuckDB::Error</code></a>. A <a href="DuckDB/Vector.html"><code>DuckDB::Vector</code></a> also keeps its <code>DataChunk</code> alive and raises <a href="DuckDB/Error.html"><code>DuckDB::Error</code></a> once the chunk is re-initialized (issue #1559).</p>
+</li><li>
+<p>add <a href="DuckDB/TableFunction/InitInfo.html#method-i-init_data-3D"><code>DuckDB::TableFunction::InitInfo#init_data=</code></a> to store an arbitrary Ruby object as a custom table function’s global init data (issue #1554).</p>
+</li><li>
+<p>add <a href="DuckDB/TableFunction/FunctionInfo.html#method-i-init_data"><code>DuckDB::TableFunction::FunctionInfo#init_data</code></a> to retrieve, during execution, the object stored by <code>InitInfo#init_data=</code> (issue #1555).</p>
+</li><li>
+<p>add <a href="DuckDB/TableFunction.html#method-i-supports_projection_pushdown-3D"><code>DuckDB::TableFunction#supports_projection_pushdown=</code></a> to enable projection pushdown. When enabled, the output chunk passed to the execute callback holds only the columns referenced by the query, as reported by <code>InitInfo#column_count</code> / <code>InitInfo#column_index</code> (issue #1539).</p>
+</li><li>
+<p>fix BIGNUM values in query results (and scalar/aggregate function arguments) being returned as <code>nil</code> with an “Unknown type” warning; they are now converted to <code>Integer</code> (issue #1545).</p>
+</li><li>
+<p><a href="DuckDB/Value.html#method-i-to_ruby"><code>DuckDB::Value#to_ruby</code></a> (and table function parameters / <code>Expression#fold</code>) now returns VARCHAR values as UTF-8 <code>String</code>, the same as query results (issue #1545).</p>
+</li><li>
+<p>fix ENUM values with more than 255 members being returned as <code>nil</code> in query results, function arguments and <a href="DuckDB/Value.html#method-i-to_ruby"><code>DuckDB::Value#to_ruby</code></a> (issue #1545).</p>
+</li><li>
+<p>STRUCT field names containing non-ASCII characters are now returned as UTF-8 <code>Symbol</code>s in query results and <a href="DuckDB/Value.html#method-i-to_ruby"><code>DuckDB::Value#to_ruby</code></a> (issue #1545).</p>
+</li><li>
+<p>internal: move the <a href="DuckDB.html"><code>DuckDB</code></a> vector → Ruby conversion out of <a href="ext/duckdb/result_c.html">result.c</a> into <a href="ext/duckdb/vector_reader_c.html">vector_reader.c</a>, make <a href="DuckDB/Value.html#method-i-to_ruby"><code>DuckDB::Value#to_ruby</code></a> use it for every type, and rename <code>conveter.c</code> to <a href="ext/duckdb/converter_c.html">converter.c</a> (issue #1545).</p>
+</li><li>
+<p><a href="DuckDB/DataChunk.html#method-i-set_value"><code>DuckDB::DataChunk#set_value</code></a> (TableFunction output, <code>Appender#append_data_chunk</code>) now uses the same C writer as ScalarFunction/AggregateFunction return values, so it accepts the same types: HUGEINT, UHUGEINT, UUID, DECIMAL, TIME, TIME_NS, TIME_TZ, INTERVAL and TIMESTAMP_S/MS/NS are newly supported. It is also about 4x faster and raises <code>IndexError</code> for an out-of-range column or row index instead of writing out of bounds (issue #1543).</p>
+</li><li>
+<p>ScalarFunction/AggregateFunction return values for a DATE column accept any object that responds to <code>year</code>, <code>month</code> and <code>day</code>, not only <code>Date</code> (issue #1543).</p>
+</li><li>
+<p>fix TIMESTAMP_NS return values of ScalarFunction dropping the sub-microsecond part of the <code>Time</code> (issue #1543).</p>
+</li><li>
+<p>internal: rename <code>function_vector.c</code> to <a href="ext/duckdb/vector_writer_c.html">vector_writer.c</a> (issue #1543).</p>
+</li><li>
+<p>internal: move the “untyped Ruby object -&gt; <a href="DuckDB.html"><code>DuckDB</code></a> type” decision tables of <code>PreparedStatement#bind</code> and <code>Appender#append</code> into one private module, <code>DuckDB::RubyTypeInference</code> (<code>Appender#append</code> keeps a fast path for Integer/String), with their current differences marked. No behaviour change (issue #1544).</p>
+</li></ul>
+
+<h2 id="label-Breaking+Changes"><a href="#label-Breaking+Changes">Breaking Changes</a></h2>
+<ul><li>
+<p><a href="DuckDB/DataChunk.html#method-i-set_value"><code>DuckDB::DataChunk#set_value</code></a> for a TIMESTAMP column now stores the wall-clock components of the <code>Time</code> as-is (like <code>bind_timestamp</code>, <code>Appender#append_timestamp</code> and ScalarFunction), instead of converting it to the local time zone first. <code>Time.utc(2024, 1, 1, 0, 0, 0)</code> is stored as <code>2024-01-01 00:00:00</code> regardless of <code>TZ</code> (issue #1543).</p>
+</li><li>
+<p>ScalarFunction/AggregateFunction return values for a TIMESTAMP_TZ column now honor the <code>Time</code>‘s <code>utc_offset</code> (store the instant, like <code>DataChunk#set_value</code> and <code>bind_timestamp_tz</code>). Previously the wall-clock components were stored as if they were UTC (issue #1543).</p>
+</li></ul>
+
+<h1 id="label-2.0.0.1+-+2026-10-25"><a href="#label-2.0.0.1+-+2026-10-25">2.0.0.1 - 2026-10-25</a></h1>
+<ul><li>
+<p><a href="DuckDB/PreparedStatement.html#method-i-bind_decimal"><code>DuckDB::PreparedStatement#bind_decimal</code></a> (and bind with a <code>BigDecimal</code>) raises <code>ArgumentError</code> when the DECIMAL width is out of range (1..38), instead of aborting the process or binding a wrong value.</p>
+</li><li>
+<p>raise <code>RangeError</code> instead of aborting the process when a result contains a TIMESTAMP value before <code>-9223372022400000000</code> microseconds (near INT64_MIN).</p>
+</li><li>
+<p>raise <code>RangeError</code> instead of aborting the process when an out-of-range date or timestamp is passed to <code>bind_date</code>, <code>bind_timestamp</code>, <code>bind_timestamp_tz</code>, <code>Appender#append_date</code>, <code>Appender#append_timestamp</code>, <a href="DuckDB/Value.html#method-c-create_date"><code>DuckDB::Value.create_date</code></a>, <a href="DuckDB/Value.html#method-c-create_timestamp"><code>DuckDB::Value.create_timestamp*</code></a>, or returned from a UDF.</p>
+</li></ul>
+
+<h1 id="label-2.0.0.0+-+2026-10-24"><a href="#label-2.0.0.0+-+2026-10-24">2.0.0.0 - 2026-10-24</a></h1>
+<ul><li>
+<p>bump Ruby to 4.0.9 on CI (Ubuntu and macOS).</p>
+</li><li>
+<p>bump up <a href="DuckDB.html"><code>DuckDB</code></a> 2.0.0 on CI.</p>
+</li><li>
+<p>add <a href="DuckDB/PendingResult.html#method-i-destroy"><code>DuckDB::PendingResult#destroy</code></a> (issue #1497).</p>
+</li><li>
+<p>add block form to <a href="DuckDB/Connection.html#method-i-async_query"><code>DuckDB::Connection#async_query</code></a> that destroys the <a href="DuckDB/PendingResult.html"><code>DuckDB::PendingResult</code></a> after the block (issue #1498).</p>
+</li></ul>
+
+<h2 id="label-Breaking+Changes"><a href="#label-Breaking+Changes">Breaking Changes</a></h2>
+<ul><li>
+<p>remove <code>DuckDB::BindInfo</code>, <code>DuckDB::InitInfo</code> and <code>DuckDB::FunctionInfo</code> (deprecated aliases). Use <code>DuckDB::TableFunction::BindInfo</code>, <a href="DuckDB/TableFunction/InitInfo.html"><code>DuckDB::TableFunction::InitInfo</code></a> and <a href="DuckDB/TableFunction/FunctionInfo.html"><code>DuckDB::TableFunction::FunctionInfo</code></a>.</p>
+</li><li>
+<p>remove the positional config form <a href="DuckDB/Database.html#method-c-open"><code>DuckDB::Database.open(path, config)</code></a>. Use <code>DuckDB::Database.open(path, config: config)</code>.</p>
+</li><li>
+<p>remove the 3-argument form <a href="DuckDB/Appender.html#method-c-new"><code>DuckDB::Appender.new(con, schema, table)</code></a>. Use <code>DuckDB::Appender.new(con, table, schema: schema)</code>.</p>
+</li><li>
+<p><a href="DuckDB/Appender.html#method-c-new"><code>DuckDB::Appender.new</code></a>, <a href="DuckDB/Connection.html#method-i-appender"><code>DuckDB::Connection#appender</code></a> and <a href="DuckDB/TableDescription.html#method-c-new"><code>DuckDB::TableDescription.new</code></a> no longer split dot-notation table names such as <code>&#39;schema.table&#39;</code>. A name containing a dot is used literally as the table name. Use the <code>schema:</code> and <code>catalog:</code> keyword arguments to qualify a table. Quoted names (<code>&#39;&quot;a.b&quot;&#39;</code> / <code>&quot;&#39;a.b&#39;&quot;</code>) still have their quotes stripped.</p>
+</li><li>
+<p>remove the private methods <code>DuckDB::Result#_enum_dictionary_size</code>, _enum_dictionary_value and _column_type. Use <code>columns[i].logical_type.dictionary_size</code>, <code>columns[i].logical_type.dictionary_value_at(j)</code> and <code>columns[i].type</code>.</p>
+</li><li>
+<p><a href="DuckDB/PendingResult.html#method-c-new"><code>DuckDB::PendingResult.new</code></a> takes exactly one argument (the prepared statement); the meaningless second argument was removed.</p>
+</li></ul>
+
+<h1 id="label-1.5.6.1+-+2026-10-17"><a href="#label-1.5.6.1+-+2026-10-17">1.5.6.1 - 2026-10-17</a></h1>
+<ul><li>
+<p>fix <a href="DuckDB/ExtractedStatements.html#method-c-new"><code>DuckDB::ExtractedStatements.new</code></a>, <code>Connection#query</code> and <code>Connection#extract</code> raising <code>Failed to extract statements(Database connection closed?).</code> for SQL that contains no statements, such as only a comment, whitespace or <code>;</code> (issue #1490). <code>ExtractedStatements#size</code> is now <code>0</code>, <code>Connection#query</code> returns <code>nil</code> and <code>Connection#extract</code> returns <code>[]</code>. Calling <code>ExtractedStatements.new</code> on a closed connection now raises <code>Database connection closed</code>.</p>
+</li></ul>
+
+<h1 id="label-1.5.6.0+-+2026-10-11"><a href="#label-1.5.6.0+-+2026-10-11">1.5.6.0 - 2026-10-11</a></h1>
+<ul><li>
+<p>bump up <a href="DuckDB.html"><code>DuckDB</code></a> 1.5.6 on CI.</p>
+</li></ul>
+
+<h1 id="label-1.5.5.1+-+2026-08-29"><a href="#label-1.5.5.1+-+2026-08-29">1.5.5.1 - 2026-08-29</a></h1>
+<ul><li>
+<p>fix <a href="DuckDB/Database.html#method-i-close"><code>DuckDB::Database#close</code></a> deadlocking when <a href="DuckDB.html"><code>DuckDB</code></a> tears down a pipeline that still owes a UDF callback, as a failed aggregate window query does on <a href="DuckDB.html"><code>DuckDB</code></a> 1.4.x. <code>duckdb_close</code> joins DuckDB’s worker threads, and a worker running a callback waits for the executor thread, which waits for the GVL the closing thread was holding. The GVL is now released for the duration of <code>duckdb_close</code>.</p>
+</li><li>
+<p>fix a segfault when an aggregate UDF was used as a window function over a constant frame, such as <code>OVER ()</code> or <code>OVER (PARTITION BY x)</code> (issue #1446). DuckDB’s <code>CAPIAggregateUpdate</code> does not flatten the state vector the way its combine and finalize counterparts do, so it hands the update callback a single state while reporting the partition’s full row count; reading one state per row then ran off the end of the allocation. Such a chunk is now recognised and every row aggregated into the one state <a href="DuckDB.html"><code>DuckDB</code></a> supplied.</p>
+</li><li>
+<p>fix an aggregate UDF state that has lost its registry entry being passed to the user’s <code>update</code>/<code>combine</code>/<code>finalize</code> proc as <code>nil</code>, indistinguishable from an <code>init</code> proc that legitimately returned <code>nil</code>. Such a state now reports an internal error instead of silently producing wrong results (issue #1445).</p>
+</li><li>
+<p>fix <a href="DuckDB/Appender.html#method-c-create_query"><code>DuckDB::Appender.create_query</code></a> reading past the end of its column name array when the array is shorter than the types array, and freeing a column name before <a href="DuckDB.html"><code>DuckDB</code></a> copies it when the array holds <code>to_str</code> objects. A column name array whose size differs from the types array now raises <code>ArgumentError</code> (PR #1453).</p>
+</li><li>
+<p>fix a bound or appended <code>VARCHAR</code> being silently truncated at an embedded NUL byte, so that a String validated on the Ruby side is now stored in full (PR #1451). Affects <code>Connection#query(sql, *args)</code>, <code>PreparedStatement#bind</code>/bind_varchar and <code>Appender#append_varchar</code>.</p>
+</li><li>
+<p>fix an exception raised while converting a row for an aggregate UDF’s update callback — including the <code>Timeout::Error</code> from wrapping a query in <code>Timeout.timeout</code> — unwinding into <a href="DuckDB.html"><code>DuckDB</code></a> instead of aborting the query, which could wedge the process for good (PR #1450).</p>
+</li><li>
+<p>fix a permanent hang when a UDF callback raised an exception whose message contained a NUL byte (or whose message raised): the error reporter raised while reporting, killing the callback executor thread and stranding every later UDF callback in the process (PR #1448).</p>
+</li><li>
+<p>add <code>DuckDB::TableFunction::BindInfo#bind_data=</code> to store an arbitrary Ruby object as a custom table function’s bind data.</p>
+</li><li>
+<p>add <a href="DuckDB/TableFunction/FunctionInfo.html#method-i-bind_data"><code>DuckDB::TableFunction::FunctionInfo#bind_data</code></a> to retrieve, during execution, the object stored by <code>BindInfo#bind_data=</code>.</p>
+</li><li>
+<p>add <a href="DuckDB/TableFunction/InitInfo.html#method-i-bind_data"><code>DuckDB::TableFunction::InitInfo#bind_data</code></a> to retrieve, during the init phase, the object stored by <code>BindInfo#bind_data=</code>.</p>
+</li><li>
+<p>support the statement types added in <a href="DuckDB.html"><code>DuckDB</code></a> 1.5.5: statement_type now returns <code>:copy_database</code>, <code>:update_extensions</code> and <code>:merge_into</code> instead of raising <code>DuckDB::Error: Unknown statement type</code>.</p>
+</li><li>
+<p>fix a use-after-free when a function was registered through <a href="DuckDB/InstanceCache.html"><code>DuckDB::InstanceCache</code></a>: two <code>get_or_create</code> calls on the same path returned separate <a href="DuckDB/Database.html"><code>DuckDB::Database</code></a> objects over one shared instance, so collecting either one freed functions the other’s connections could still resolve. <code>get_or_create</code> now returns the same <a href="DuckDB/Database.html"><code>DuckDB::Database</code></a> for the same path.</p>
+</li></ul>
 
 <h1 id="label-1.5.5.0+-+2026-07-27"><a href="#label-1.5.5.0+-+2026-07-27">1.5.5.0 - 2026-07-27</a></h1>
 <ul><li>
