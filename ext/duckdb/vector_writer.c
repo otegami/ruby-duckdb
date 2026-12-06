@@ -1,5 +1,33 @@
 #include "ruby-duckdb.h"
 
+struct vector_writer_type {
+    duckdb_type type_id;
+    struct {
+        uint8_t scale;
+        duckdb_type internal_type;
+    } decimal;
+};
+
+enum vector_writer_value_kind {
+    RBDUCKDB_VECTOR_WRITER_NULL,
+    RBDUCKDB_VECTOR_WRITER_STRING,
+    RBDUCKDB_VECTOR_WRITER_FIXED
+};
+
+struct vector_writer_value {
+    enum vector_writer_value_kind kind;
+    VALUE string;
+    size_t size;
+    unsigned char data[sizeof(duckdb_hugeint)];
+};
+
+#define VECTOR_WRITER_SET_FIXED(out, ctype, expr) do { \
+    ctype fixed_value_ = (expr); \
+    memcpy((out)->data, &fixed_value_, sizeof(ctype)); \
+    (out)->size = sizeof(ctype); \
+    (out)->kind = RBDUCKDB_VECTOR_WRITER_FIXED; \
+} while (0)
+
 static void set_row_valid(duckdb_vector vector, idx_t index) {
     uint64_t *validity = duckdb_vector_get_validity(vector);
     if (validity != NULL) {
@@ -33,108 +61,96 @@ static int scale_add(int64_t value, int64_t factor, int64_t sub, int64_t *out) {
     return 1;
 }
 
-void rbduckdb_vector_set_value_at(duckdb_vector vector, duckdb_logical_type element_type, idx_t index, VALUE value) {
-    duckdb_type type_id;
-    void* vector_data;
-    uint64_t *validity;
+static void vector_writer_type_load(duckdb_logical_type logical_type, struct vector_writer_type *type) {
+    type->type_id = duckdb_get_type_id(logical_type);
+    if (type->type_id == DUCKDB_TYPE_DECIMAL) {
+        type->decimal.scale = duckdb_decimal_scale(logical_type);
+        type->decimal.internal_type = duckdb_decimal_internal_type(logical_type);
+    } else {
+        type->decimal.scale = 0;
+        type->decimal.internal_type = DUCKDB_TYPE_INVALID;
+    }
+}
+
+static void vector_writer_convert(const struct vector_writer_type *type, VALUE value, struct vector_writer_value *out) {
+    out->string = Qnil;
 
     /* Handle NULL values */
     if (value == Qnil) {
-        duckdb_vector_ensure_validity_writable(vector);
-        validity = duckdb_vector_get_validity(vector);
-        duckdb_validity_set_row_invalid(validity, index);
+        out->kind = RBDUCKDB_VECTOR_WRITER_NULL;
         return;
     }
 
-    type_id = duckdb_get_type_id(element_type);
-    vector_data = duckdb_vector_get_data(vector);
-
-    switch(type_id) {
+    switch(type->type_id) {
         case DUCKDB_TYPE_BOOLEAN:
-            ((bool *)vector_data)[index] = RTEST(value);
+            VECTOR_WRITER_SET_FIXED(out, bool, RTEST(value));
             break;
         case DUCKDB_TYPE_TINYINT:
-            ((int8_t *)vector_data)[index] = (int8_t)NUM2INT(value);
+            VECTOR_WRITER_SET_FIXED(out, int8_t, (int8_t)NUM2INT(value));
             break;
         case DUCKDB_TYPE_UTINYINT:
-            ((uint8_t *)vector_data)[index] = (uint8_t)NUM2UINT(value);
+            VECTOR_WRITER_SET_FIXED(out, uint8_t, (uint8_t)NUM2UINT(value));
             break;
         case DUCKDB_TYPE_SMALLINT:
-            ((int16_t *)vector_data)[index] = (int16_t)NUM2INT(value);
+            VECTOR_WRITER_SET_FIXED(out, int16_t, (int16_t)NUM2INT(value));
             break;
         case DUCKDB_TYPE_USMALLINT:
-            ((uint16_t *)vector_data)[index] = (uint16_t)NUM2UINT(value);
+            VECTOR_WRITER_SET_FIXED(out, uint16_t, (uint16_t)NUM2UINT(value));
             break;
         case DUCKDB_TYPE_INTEGER:
-            ((int32_t *)vector_data)[index] = NUM2INT(value);
+            VECTOR_WRITER_SET_FIXED(out, int32_t, NUM2INT(value));
             break;
         case DUCKDB_TYPE_UINTEGER:
-            ((uint32_t *)vector_data)[index] = (uint32_t)NUM2ULL(value);
+            VECTOR_WRITER_SET_FIXED(out, uint32_t, (uint32_t)NUM2ULL(value));
             break;
         case DUCKDB_TYPE_BIGINT:
-            ((int64_t *)vector_data)[index] = NUM2LL(value);
+            VECTOR_WRITER_SET_FIXED(out, int64_t, NUM2LL(value));
             break;
         case DUCKDB_TYPE_UBIGINT:
-            ((uint64_t *)vector_data)[index] = NUM2ULL(value);
+            VECTOR_WRITER_SET_FIXED(out, uint64_t, NUM2ULL(value));
             break;
         case DUCKDB_TYPE_HUGEINT: {
             duckdb_hugeint hugeint;
             hugeint.lower = NUM2ULL(rb_funcall(mDuckDBConverter, rb_intern("_hugeint_lower"), 1, value));
             hugeint.upper = NUM2LL(rb_funcall(mDuckDBConverter, rb_intern("_hugeint_upper"), 1, value));
-            ((duckdb_hugeint *)vector_data)[index] = hugeint;
+            VECTOR_WRITER_SET_FIXED(out, duckdb_hugeint, hugeint);
             break;
         }
         case DUCKDB_TYPE_UHUGEINT: {
             duckdb_uhugeint uhugeint;
             uhugeint.lower = NUM2ULL(rb_funcall(mDuckDBConverter, rb_intern("_hugeint_lower"), 1, value));
             uhugeint.upper = NUM2ULL(rb_funcall(mDuckDBConverter, rb_intern("_hugeint_upper"), 1, value));
-            ((duckdb_uhugeint *)vector_data)[index] = uhugeint;
+            VECTOR_WRITER_SET_FIXED(out, duckdb_uhugeint, uhugeint);
             break;
         }
         case DUCKDB_TYPE_FLOAT:
-            ((float *)vector_data)[index] = (float)NUM2DBL(value);
+            VECTOR_WRITER_SET_FIXED(out, float, (float)NUM2DBL(value));
             break;
         case DUCKDB_TYPE_DOUBLE:
-            ((double *)vector_data)[index] = NUM2DBL(value);
+            VECTOR_WRITER_SET_FIXED(out, double, NUM2DBL(value));
             break;
-        case DUCKDB_TYPE_VARCHAR: {
-            VALUE str = rb_obj_as_string(value);
-            const char *str_ptr = StringValuePtr(str);
-            idx_t str_len = RSTRING_LEN(str);
-            /*
-             * Mark the row valid first: DuckDB sets it to NULL itself when
-             * the string is not valid UTF-8, and that must not be undone.
-             */
-            set_row_valid(vector, index);
-            duckdb_vector_assign_string_element_len(vector, index, str_ptr, str_len);
-            return;
-        }
-        case DUCKDB_TYPE_BLOB: {
-            VALUE str = rb_obj_as_string(value);
-            const char *str_ptr = StringValuePtr(str);
-            idx_t str_len = RSTRING_LEN(str);
-            /* Mark the row valid (it may have been NULL before). */
-            set_row_valid(vector, index);
-            duckdb_vector_assign_string_element_len(vector, index, str_ptr, str_len);
-            return;
-        }
+        case DUCKDB_TYPE_VARCHAR:
+        case DUCKDB_TYPE_BLOB:
+            out->string = rb_obj_as_string(value);
+            out->kind = RBDUCKDB_VECTOR_WRITER_STRING;
+            break;
         case DUCKDB_TYPE_TIMESTAMP: {
             duckdb_timestamp ts = rbduckdb_to_duckdb_timestamp_from_time_value(value);
-            ((duckdb_timestamp *)vector_data)[index] = ts;
+            VECTOR_WRITER_SET_FIXED(out, duckdb_timestamp, ts);
             break;
         }
         case DUCKDB_TYPE_TIMESTAMP_S: {
             duckdb_timestamp ts = rbduckdb_to_duckdb_timestamp_from_time_value(value);
             duckdb_timestamp_s ts_s;
             ts_s.seconds = ts.micros / 1000000;
-            ((duckdb_timestamp_s *)vector_data)[index] = ts_s;
+            VECTOR_WRITER_SET_FIXED(out, duckdb_timestamp_s, ts_s);
             break;
         }
         case DUCKDB_TYPE_TIMESTAMP_MS: {
             duckdb_timestamp ts = rbduckdb_to_duckdb_timestamp_from_time_value(value);
             duckdb_timestamp_ms ts_ms;
             ts_ms.millis = ts.micros / 1000;
-            ((duckdb_timestamp_ms *)vector_data)[index] = ts_ms;
+            VECTOR_WRITER_SET_FIXED(out, duckdb_timestamp_ms, ts_ms);
             break;
         }
         case DUCKDB_TYPE_TIMESTAMP_NS: {
@@ -144,7 +160,7 @@ void rbduckdb_vector_set_value_at(duckdb_vector vector, duckdb_logical_type elem
             if (!scale_add(ts.micros, 1000, sub_micro, &ts_ns.nanos)) {
                 rb_raise(rb_eRangeError, "timestamp out of range for TIMESTAMP_NS");
             }
-            ((duckdb_timestamp_ns *)vector_data)[index] = ts_ns;
+            VECTOR_WRITER_SET_FIXED(out, duckdb_timestamp_ns, ts_ns);
             break;
         }
         case DUCKDB_TYPE_TIMESTAMP_TZ: {
@@ -160,7 +176,7 @@ void rbduckdb_vector_set_value_at(duckdb_vector vector, duckdb_logical_type elem
                 ts.micros == INT64_MAX || ts.micros == -INT64_MAX) {
                 rb_raise(rb_eRangeError, "timestamp out of range for TIMESTAMP_TZ");
             }
-            ((duckdb_timestamp *)vector_data)[index] = ts;
+            VECTOR_WRITER_SET_FIXED(out, duckdb_timestamp, ts);
             break;
         }
         case DUCKDB_TYPE_DATE: {
@@ -175,7 +191,7 @@ void rbduckdb_vector_set_value_at(duckdb_vector vector, duckdb_logical_type elem
             VALUE day = rb_funcall(value, rb_intern("day"), 0);
 
             duckdb_date date = rbduckdb_to_duckdb_date_from_value(year, month, day);
-            ((duckdb_date *)vector_data)[index] = date;
+            VECTOR_WRITER_SET_FIXED(out, duckdb_date, date);
             break;
         }
         case DUCKDB_TYPE_TIME: {
@@ -189,7 +205,7 @@ void rbduckdb_vector_set_value_at(duckdb_vector vector, duckdb_logical_type elem
             VALUE usec = rb_funcall(value, rb_intern("usec"), 0);
 
             duckdb_time time = rbduckdb_to_duckdb_time_from_value(hour, min, sec, usec);
-            ((duckdb_time *)vector_data)[index] = time;
+            VECTOR_WRITER_SET_FIXED(out, duckdb_time, time);
             break;
         }
         case DUCKDB_TYPE_TIME_NS: {
@@ -203,7 +219,7 @@ void rbduckdb_vector_set_value_at(duckdb_vector vector, duckdb_logical_type elem
             VALUE nsec = rb_funcall(value, rb_intern("nsec"), 0);
 
             duckdb_time_ns time_ns = rbduckdb_to_duckdb_time_ns_from_value(hour, min, sec, nsec);
-            ((duckdb_time_ns *)vector_data)[index] = time_ns;
+            VECTOR_WRITER_SET_FIXED(out, duckdb_time_ns, time_ns);
             break;
         }
         case DUCKDB_TYPE_TIME_TZ: {
@@ -222,7 +238,7 @@ void rbduckdb_vector_set_value_at(duckdb_vector vector, duckdb_logical_type elem
             int32_t offset = NUM2INT(utc_offset);
 
             duckdb_time_tz time_tz = duckdb_create_time_tz(micros, offset);
-            ((duckdb_time_tz *)vector_data)[index] = time_tz;
+            VECTOR_WRITER_SET_FIXED(out, duckdb_time_tz, time_tz);
             break;
         }
         case DUCKDB_TYPE_INTERVAL: {
@@ -232,35 +248,33 @@ void rbduckdb_vector_set_value_at(duckdb_vector vector, duckdb_logical_type elem
 
             duckdb_interval interval;
             rbduckdb_to_duckdb_interval_from_value(&interval, months, days, micros);
-            ((duckdb_interval *)vector_data)[index] = interval;
+            VECTOR_WRITER_SET_FIXED(out, duckdb_interval, interval);
             break;
         }
         case DUCKDB_TYPE_UUID: {
             duckdb_hugeint hugeint;
             rbduckdb_uuid_str_to_hugeint(value, &hugeint);
-            ((duckdb_hugeint *)vector_data)[index] = hugeint;
+            VECTOR_WRITER_SET_FIXED(out, duckdb_hugeint, hugeint);
             break;
         }
         case DUCKDB_TYPE_DECIMAL: {
-            uint8_t scale = duckdb_decimal_scale(element_type);
-            duckdb_type internal_type = duckdb_decimal_internal_type(element_type);
-            VALUE int_val = rb_funcall(mDuckDBConverter, id__decimal_to_unscaled, 2, value, INT2NUM(scale));
+            VALUE int_val = rb_funcall(mDuckDBConverter, id__decimal_to_unscaled, 2, value, INT2NUM(type->decimal.scale));
 
-            switch (internal_type) {
+            switch (type->decimal.internal_type) {
                 case DUCKDB_TYPE_SMALLINT:
-                    ((int16_t *)vector_data)[index] = (int16_t)NUM2INT(int_val);
+                    VECTOR_WRITER_SET_FIXED(out, int16_t, (int16_t)NUM2INT(int_val));
                     break;
                 case DUCKDB_TYPE_INTEGER:
-                    ((int32_t *)vector_data)[index] = NUM2INT(int_val);
+                    VECTOR_WRITER_SET_FIXED(out, int32_t, NUM2INT(int_val));
                     break;
                 case DUCKDB_TYPE_BIGINT:
-                    ((int64_t *)vector_data)[index] = NUM2LL(int_val);
+                    VECTOR_WRITER_SET_FIXED(out, int64_t, NUM2LL(int_val));
                     break;
                 case DUCKDB_TYPE_HUGEINT: {
                     duckdb_hugeint hugeint;
                     hugeint.lower = NUM2ULL(rb_funcall(mDuckDBConverter, rb_intern("_hugeint_lower"), 1, int_val));
                     hugeint.upper = NUM2LL(rb_funcall(mDuckDBConverter, rb_intern("_hugeint_upper"), 1, int_val));
-                    ((duckdb_hugeint *)vector_data)[index] = hugeint;
+                    VECTOR_WRITER_SET_FIXED(out, duckdb_hugeint, hugeint);
                     break;
                 }
                 default:
@@ -270,15 +284,51 @@ void rbduckdb_vector_set_value_at(duckdb_vector vector, duckdb_logical_type elem
             break;
         }
         default:
-            rb_raise(rb_eArgError, "Unsupported type for writing a value: DuckDB type id %d", (int)type_id);
+            rb_raise(rb_eArgError, "Unsupported type for writing a value: DuckDB type id %d", (int)type->type_id);
             break;
     }
+}
 
-    /*
-     * A cell may have been set to NULL earlier (e.g. a reused DataChunk), so
-     * mark it valid again once the value has been written successfully.
-     */
-    set_row_valid(vector, index);
+#undef VECTOR_WRITER_SET_FIXED
+
+static void vector_writer_write(duckdb_vector vector, idx_t index, const struct vector_writer_value *value) {
+    uint64_t *validity;
+
+    switch (value->kind) {
+        case RBDUCKDB_VECTOR_WRITER_NULL:
+            duckdb_vector_ensure_validity_writable(vector);
+            validity = duckdb_vector_get_validity(vector);
+            duckdb_validity_set_row_invalid(validity, index);
+            break;
+        case RBDUCKDB_VECTOR_WRITER_STRING:
+            /*
+             * Mark the row valid first: DuckDB sets it to NULL itself when
+             * the string is not valid UTF-8, and that must not be undone.
+             */
+            set_row_valid(vector, index);
+            duckdb_vector_assign_string_element_len(vector, index, RSTRING_PTR(value->string), RSTRING_LEN(value->string));
+            break;
+        case RBDUCKDB_VECTOR_WRITER_FIXED:
+            memcpy((char *)duckdb_vector_get_data(vector) + index * value->size, value->data, value->size);
+            /*
+             * A cell may have been set to NULL earlier (e.g. a reused DataChunk), so
+             * mark it valid again once the value has been written successfully.
+             */
+            set_row_valid(vector, index);
+            break;
+    }
+}
+
+void rbduckdb_vector_set_value_at(duckdb_vector vector, duckdb_logical_type element_type, idx_t index, VALUE value) {
+    struct vector_writer_type type = {0};
+    struct vector_writer_value converted;
+
+    if (value != Qnil) {
+        vector_writer_type_load(element_type, &type);
+    }
+    vector_writer_convert(&type, value, &converted);
+    vector_writer_write(vector, index, &converted);
+    RB_GC_GUARD(converted.string);
 }
 
 void rbduckdb_input_columns_load(duckdb_data_chunk input, idx_t n, duckdb_vector **vectors, duckdb_logical_type **types) {
