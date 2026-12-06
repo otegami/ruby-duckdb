@@ -577,6 +577,52 @@ module DuckDBTest
       assert_equal :integer, vector.logical_type.type
     end
 
+    def test_reinitialize_during_varchar_set_value_raises
+      @conn.execute('CREATE TABLE t_reinit (s VARCHAR)')
+      chunk = DuckDB::DataChunk.new([DuckDB::LogicalType::VARCHAR])
+      vector = chunk.get_vector(0)
+      value = reinitializer(chunk, :to_s, 'x') { chunk.set_value(0, 0, 'y') }
+
+      assert_raises(DuckDB::Error) { chunk.set_value(0, 0, value) }
+      assert_raises(DuckDB::Error) { vector.logical_type }
+
+      chunk.size = 1
+      appender = @conn.appender('t_reinit')
+      appender.append_data_chunk(chunk)
+      appender.close
+
+      assert_equal [['y']], @conn.query('SELECT * FROM t_reinit').to_a
+    end
+
+    def test_reinitialize_during_integer_set_value_raises
+      chunk = DuckDB::DataChunk.new([DuckDB::LogicalType::INTEGER])
+
+      assert_raises(DuckDB::Error) { chunk.set_value(0, 0, reinitializer(chunk, :to_int, 1)) }
+      assert_equal :varchar, chunk.get_vector(0).logical_type.type
+    end
+
+    def test_conversion_error_after_reinitialize_is_passed_through
+      chunk = DuckDB::DataChunk.new([DuckDB::LogicalType::INTEGER])
+      value = reinitializer(chunk, :to_int, 1) { raise ArgumentError, 'conversion failed' }
+
+      error = assert_raises(ArgumentError) { chunk.set_value(0, 0, value) }
+      assert_equal 'conversion failed', error.message
+    end
+
+    def test_execute_output_runs_data_chunk_initialize
+      default_value = nil
+      table_function = stale_output_table_function('test_output_initialize') do |output|
+        default_value = output.instance_variable_get(:@default_value)
+      end
+      @conn.register_table_function(table_function)
+
+      with_data_chunk_initialize_setting_default_value(7) do
+        @conn.query('SELECT * FROM test_output_initialize()').each.to_a
+      end
+
+      assert_equal 7, default_value
+    end
+
     def test_reinitialize_execute_output_raises
       error = nil
       table_function = stale_output_table_function('test_reinit_output') do |output|
@@ -592,6 +638,35 @@ module DuckDBTest
     end
 
     private
+
+    def with_data_chunk_initialize_setting_default_value(value)
+      original = DuckDB::DataChunk.instance_method(:initialize)
+      redefine_data_chunk_initialize(proc do |*args|
+        original.bind_call(self, *args)
+        @default_value = value
+      end)
+      yield
+    ensure
+      redefine_data_chunk_initialize(original)
+    end
+
+    def redefine_data_chunk_initialize(body)
+      verbose = $VERBOSE
+      $VERBOSE = nil
+      DuckDB::DataChunk.define_method(:initialize, body)
+    ensure
+      $VERBOSE = verbose
+    end
+
+    def reinitializer(chunk, conversion, result, &after_reinitialize)
+      object = Object.new
+      object.define_singleton_method(conversion) do
+        chunk.send(:initialize, [DuckDB::LogicalType::VARCHAR])
+        after_reinitialize&.call
+        result
+      end
+      object
+    end
 
     def time_parts(time)
       [time.year, time.month, time.day, time.hour, time.min, time.sec]

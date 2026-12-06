@@ -3,6 +3,7 @@
 All notable changes to this project will be documented in this file.
 
 # Unreleased
+- fix use-after-free when converting the value passed to `DuckDB::DataChunk#set_value` (e.g. its `to_s` or `to_int`) re-initializes the same chunk. `set_value` now converts the value before it writes to the chunk, and raises `DuckDB::Error` instead of writing if the chunk was re-initialized meanwhile (issue #1561).
 - add `DuckDB::TableFunction::BindInfo#client_context` to return the client context of the bind phase as a `DuckDB::ClientContext` object (wraps `duckdb_table_function_get_client_context`) (issue #1557).
 
 # 2.0.1.0 - 2026-11-27
